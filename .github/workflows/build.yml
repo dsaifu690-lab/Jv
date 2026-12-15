@@ -1,5 +1,5 @@
 
-name: Build Jarvis APK
+name: Build JARVIS 2.0 APK
 
 on:
   push:
@@ -12,22 +12,42 @@ permissions:
 
 jobs:
   build:
-    name: Build Android APK
+    name: Build JARVIS 2.0
     runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract Jarvis project
+      - name: Find and extract JARVIS 2.0
         shell: bash
         run: |
-          set -e
-          test -f Jarvis-project.zip
-          unzip -o Jarvis-project.zip -d .
-          test -f Jarvis/settings.gradle.kts
-          test -f Jarvis/app/build.gradle.kts
-          echo "Project extracted successfully"
+          set -euo pipefail
+
+          if [ -f Jarvis-2.0-project.zip ]; then
+            ZIP="Jarvis-2.0-project.zip"
+          elif [ -f Jarvis-project.zip ]; then
+            ZIP="Jarvis-project.zip"
+          else
+            echo "ERROR: JARVIS 2.0 ZIP not found"
+            exit 1
+          fi
+
+          echo "Selected project: $ZIP"
+
+          mkdir -p "$RUNNER_TEMP/jarvis-source"
+          unzip -o "$ZIP" -d "$RUNNER_TEMP/jarvis-source"
+
+          PROJECT="$RUNNER_TEMP/jarvis-source/Jarvis"
+
+          test -f "$PROJECT/settings.gradle.kts"
+          test -f "$PROJECT/build.gradle.kts"
+          test -f "$PROJECT/app/build.gradle.kts"
+          test -f "$PROJECT/app/src/main/AndroidManifest.xml"
+
+          echo "JARVIS_PROJECT=$PROJECT" >> "$GITHUB_ENV"
+
+          echo "JARVIS 2.0 source verified."
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -40,71 +60,63 @@ jobs:
         run: |
           set -e
 
-          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
 
-          echo "Checking Android SDK packages..."
+          echo "Using SDK: $SDK"
 
-          if [ ! -d "$SDK_ROOT/platforms/android-35" ] || \
-             [ ! -d "$SDK_ROOT/build-tools/35.0.0" ] || \
-             [ ! -x "$SDK_ROOT/platform-tools/adb" ]; then
+          SDKMANAGER=$(find "$SDK/cmdline-tools" \
+            -type f -name sdkmanager 2>/dev/null \
+            | sort -V | tail -n 1)
 
-            echo "Some SDK packages are missing."
-
-            SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" \
-              -type f -name sdkmanager 2>/dev/null | \
-              sort -V | tail -n 1)
-
-            if [ -z "$SDKMANAGER" ]; then
-              echo "ERROR: sdkmanager not found"
-              exit 1
-            fi
-
-            printf 'y\n%.0s' {1..30} | \
-              "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses || true
-
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
-              "platform-tools" \
-              "platforms;android-35" \
-              "build-tools;35.0.0"
-          else
-            echo "Required Android SDK packages already installed."
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found"
+            exit 1
           fi
 
-          test -d "$SDK_ROOT/platforms/android-35"
-          test -d "$SDK_ROOT/build-tools/35.0.0"
-          test -x "$SDK_ROOT/platform-tools/adb"
+          echo "Accepting SDK licenses..."
+          yes | "$SDKMANAGER" \
+            --sdk_root="$SDK" --licenses || true
 
-          echo "Android SDK is ready."
+          echo "Installing required Android SDK packages..."
+
+          "$SDKMANAGER" --sdk_root="$SDK" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+          test -d "$SDK/platforms/android-35"
+          test -d "$SDK/build-tools/35.0.0"
+
+          echo "Android SDK ready."
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
 
-      - name: Build Jarvis Debug APK
-        working-directory: Jarvis
+      - name: Build JARVIS 2.0
+        shell: bash
         run: |
+          set -e
+          cd "$JARVIS_PROJECT"
           gradle assembleDebug --no-daemon
 
       - name: Verify APK
         shell: bash
         run: |
-          APK="Jarvis/app/build/outputs/apk/debug/app-debug.apk"
+          set -e
 
-          if [ ! -s "$APK" ]; then
-            echo "ERROR: APK missing or empty"
-            exit 1
-          fi
+          APK="$JARVIS_PROJECT/app/build/outputs/apk/debug/app-debug.apk"
 
-          echo "APK successfully generated:"
+          test -s "$APK"
+
+          echo "JARVIS 2.0 APK generated:"
           ls -lh "$APK"
 
-      - name: Upload APK
+      - name: Upload JARVIS 2.0 APK
         uses: actions/upload-artifact@v4
         with:
-          name: jarvis-apk
-          path: Jarvis/app/build/outputs/apk/debug/app-debug.apk
+          name: jarvis-2.0-apk
+          path: ${{ env.JARVIS_PROJECT }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
